@@ -4,6 +4,7 @@ Browser management module using Selenium with undetected-chromedriver for anti-d
 import logging
 import random
 import pickle
+import time
 from pathlib import Path
 import undetected_chromedriver as uc
 from selenium.webdriver.chrome.options import Options
@@ -11,6 +12,8 @@ from selenium.webdriver.common.by import By
 from selenium.webdriver.support.ui import WebDriverWait
 from selenium.webdriver.support import expected_conditions as EC
 from selenium.common.exceptions import TimeoutException
+
+from src.diagnostic import run_diagnostic_and_log
 
 from config.settings import (
     BROWSER_HEADLESS,
@@ -98,6 +101,16 @@ class BrowserManager:
             "--disable-extensions",
             "--disable-plugins-discovery",
             "--disable-default-apps",
+            "--disable-component-extensions-with-background-pages",
+            "--disable-background-networking",
+            "--disable-sync",
+            "--metrics-recording-only",
+            "--no-report-upload",
+            "--disable-domain-reliability",
+            "--disable-webrtc",  # CRITICAL: Prevent WebRTC IP leaks
+            "--disable-webrtc-multiple-routes",
+            "--disable-webrtc-hw-decoding",
+            "--disable-webrtc-hw-encoding",
         ]
         
         for arg in stealth_args:
@@ -165,6 +178,9 @@ class BrowserManager:
             self.driver.set_page_load_timeout(PAGE_LOAD_TIMEOUT / 1000)  # Convert to seconds
             self.driver.implicitly_wait(10)
             
+            # CRITICAL: Wait a bit for browser to fully initialize
+            time.sleep(2)
+            
             # Inject comprehensive stealth JavaScript
             self._inject_stealth_js()
             
@@ -178,6 +194,9 @@ class BrowserManager:
             viewport = random.choice(viewports)
             self.driver.set_window_size(viewport[0], viewport[1])
             
+            # CRITICAL: Warm-up period to establish legitimacy
+            self._warm_up_browser()
+            
             # Try to load saved cookies
             self.load_cookies()
             
@@ -189,30 +208,83 @@ class BrowserManager:
     def _inject_stealth_js(self):
         """Inject comprehensive JavaScript to hide automation fingerprints."""
         stealth_js = """
-        // Remove webdriver property
+        // CRITICAL: Remove webdriver property completely
         Object.defineProperty(navigator, 'webdriver', {
-            get: () => undefined
+            get: () => undefined,
+            configurable: true
         });
         
-        // Override plugins
+        // Delete from prototype chain
+        delete navigator.__proto__.webdriver;
+        delete Object.getPrototypeOf(navigator).webdriver;
+        
+        // Override plugins with realistic plugin array
         Object.defineProperty(navigator, 'plugins', {
-            get: () => [1, 2, 3, 4, 5]
+            get: () => {
+                const plugins = Array.from(navigator.plugins);
+                // Add some common plugins if none exist
+                if (plugins.length === 0) {
+                    return [
+                        {name: 'Chrome PDF Plugin', description: 'Portable Document Format', filename: 'internal-pdf-viewer'},
+                        {name: 'Chrome PDF Viewer', description: 'Portable Document Format', filename: 'mhjfbmdgcfjbbpaeojofohoefgiehjai'},
+                        {name: 'Native Client', description: 'Native Client', filename: 'internal-nacl-plugin'}
+                    ];
+                }
+                return plugins;
+            },
+            configurable: true
         });
         
-        // Override languages
+        // Override languages with realistic values
         Object.defineProperty(navigator, 'languages', {
-            get: () => ['en-US', 'en']
+            get: () => ['en-US', 'en', 'en-GB', 'en-US'],
+            configurable: true
         });
         
-        // Chrome runtime - comprehensive
+        // Comprehensive chrome runtime object
         window.chrome = {
-            runtime: {},
-            loadTimes: function() {},
-            csi: function() {},
-            app: {}
+            runtime: {
+                onConnect: undefined,
+                onMessage: undefined,
+                connect: function() { return { onMessage: { addListener: function() {} }, postMessage: function() {} }; },
+                sendMessage: function() {}
+            },
+            loadTimes: function() {
+                return {
+                    requestTime: Date.now() / 1000 - Math.random(),
+                    startLoadTime: Date.now() / 1000 - Math.random(),
+                    commitLoadTime: Date.now() / 1000 - Math.random(),
+                    finishDocumentLoadTime: Date.now() / 1000 - Math.random(),
+                    finishLoadTime: Date.now() / 1000 - Math.random(),
+                    firstPaintTime: Date.now() / 1000 - Math.random(),
+                    firstPaintAfterLoadTime: 0,
+                    navigationType: 'Other'
+                };
+            },
+            csi: function() {
+                return {
+                    startE: Date.now(),
+                    onloadT: Date.now(),
+                    pageT: Date.now(),
+                    tran: 15
+                };
+            },
+            app: {
+                isInstalled: false,
+                InstallState: {
+                    DISABLED: 'disabled',
+                    INSTALLED: 'installed',
+                    NOT_INSTALLED: 'not_installed'
+                },
+                RunningState: {
+                    CANNOT_RUN: 'cannot_run',
+                    READY_TO_RUN: 'ready_to_run',
+                    RUNNING: 'running'
+                }
+            }
         };
         
-        // Override permissions
+        // Override permissions API
         const originalQuery = window.navigator.permissions.query;
         window.navigator.permissions.query = (parameters) => (
             parameters.name === 'notifications' ?
@@ -220,10 +292,7 @@ class BrowserManager:
                 originalQuery(parameters)
         );
         
-        // Remove automation indicators
-        delete navigator.__proto__.webdriver;
-        
-        // Override WebGL vendor/renderer
+        // Override WebGL with realistic values
         const getParameter = WebGLRenderingContext.prototype.getParameter;
         WebGLRenderingContext.prototype.getParameter = function(parameter) {
             if (parameter === 37445) {
@@ -232,42 +301,143 @@ class BrowserManager:
             if (parameter === 37446) {
                 return 'Intel Iris OpenGL Engine';
             }
+            if (parameter === 37447) {
+                return 'Intel Inc.';
+            }
             return getParameter(parameter);
         };
         
-        // Canvas fingerprint protection
-        const toBlob = HTMLCanvasElement.prototype.toBlob;
-        const toDataURL = HTMLCanvasElement.prototype.toDataURL;
-        const getImageData = CanvasRenderingContext2D.prototype.getImageData;
-        
         // Override Notification
         Object.defineProperty(Notification, 'permission', {
-            get: () => 'default'
+            get: () => 'default',
+            configurable: true
         });
         
-        // Override toString methods
-        Object.defineProperty(Function.prototype, 'toString', {
-            value: function() {
-                if (this === navigator.webdriver) {
-                    return 'function webdriver() { [native code] }';
-                }
-                return Function.prototype.toString.call(this);
+        // Override toString methods comprehensively
+        const originalToString = Function.prototype.toString;
+        Function.prototype.toString = function() {
+            if (this === navigator.webdriver) {
+                return 'function webdriver() { [native code] }';
             }
-        });
+            if (this.name === 'get webdriver') {
+                return 'function get webdriver() { [native code] }';
+            }
+            return originalToString.call(this);
+        };
         
         // Hide automation in console
         Object.defineProperty(navigator, 'webdriver', {
-            get: () => false
+            get: () => false,
+            configurable: true
         });
+        
+        // Override device memory
+        Object.defineProperty(navigator, 'deviceMemory', {
+            get: () => 8,
+            configurable: true
+        });
+        
+        // Override hardware concurrency
+        Object.defineProperty(navigator, 'hardwareConcurrency', {
+            get: () => 4,
+            configurable: true
+        });
+        
+        // Override connection
+        Object.defineProperty(navigator, 'connection', {
+            get: () => ({
+                effectiveType: '4g',
+                rtt: 100,
+                downlink: 10,
+                saveData: false
+            }),
+            configurable: true
+        });
+        
+        // CRITICAL: Disable WebRTC to prevent IP leaks
+        const RTCPeerConnectionOriginal = window.RTCPeerConnection;
+        window.RTCPeerConnection = function() {
+            throw new Error('WebRTC is disabled');
+        };
+        
+        // Also disable webkitRTCPeerConnection for Safari compatibility
+        window.webkitRTCPeerConnection = function() {
+            throw new Error('WebRTC is disabled');
+        };
+        
+        // Override getUserMedia to prevent camera/microphone access
+        const originalGetUserMedia = navigator.mediaDevices.getUserMedia;
+        navigator.mediaDevices.getUserMedia = function() {
+            return Promise.reject(new Error('Media access is disabled'));
+        };
         """
         
         try:
+            # Inject on page load
             self.driver.execute_cdp_cmd('Page.addScriptToEvaluateOnNewDocument', {
                 'source': stealth_js
             })
+            
+            # Also inject immediately for current page
+            self.driver.execute_script(stealth_js)
+            
             logger.debug("Enhanced stealth JavaScript injected")
         except Exception as e:
             logger.warning(f"Failed to inject stealth JavaScript: {e}")
+    
+    def _warm_up_browser(self):
+        """Warm up browser with legitimate browsing pattern."""
+        try:
+            logger.info("Warming up browser to establish legitimacy...")
+            
+            # Visit common sites to build browsing history
+            warmup_sites = [
+                "https://www.google.com",
+                "https://www.github.com",
+                "https://www.stackoverflow.com"
+            ]
+            
+            for site in warmup_sites:
+                try:
+                    logger.debug(f"Visiting {site} for warm-up...")
+                    self.driver.get(site)
+                    time.sleep(random.uniform(1, 3))  # Random delay
+                    
+                    # Simulate human-like mouse movement
+                    self._simulate_human_interaction()
+                    
+                except Exception as e:
+                    logger.debug(f"Warm-up visit to {site} failed: {e}")
+                    continue
+            
+            logger.info("Browser warm-up completed")
+        except Exception as e:
+            logger.warning(f"Browser warm-up failed: {e}")
+    
+    def _simulate_human_interaction(self):
+        """Simulate human-like interactions."""
+        try:
+            # Random scroll
+            self.driver.execute_script("window.scrollBy(0, Math.random() * 300)")
+            time.sleep(random.uniform(0.5, 1.5))
+            
+            # Random mouse movement (if possible)
+            try:
+                from selenium.webdriver.common.action_chains import ActionChains
+                actions = ActionChains(self.driver)
+                actions.move_by_offset(random.randint(-100, 100), random.randint(-100, 100))
+                actions.perform()
+            except:
+                pass  # Mouse movement not critical
+                
+        except Exception as e:
+            logger.debug(f"Human interaction simulation failed: {e}")
+    
+    def run_diagnostic(self):
+        """Run diagnostic on current browser state."""
+        if self.driver:
+            return run_diagnostic_and_log(self.driver)
+        return None
 
 
     def get_driver(self):
